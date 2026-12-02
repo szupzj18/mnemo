@@ -80,7 +80,7 @@ def build_match(query, include_injected=False):
     return " AND ".join(groups)
 
 
-def search_sql(where):
+def search_sql(where, order_by="rank"):
     """The SQL behind search(); separate so tests can check its query plan."""
     return (
         "SELECT path, lineno, source, session_id, cwd, ts, role, kind, "
@@ -91,7 +91,7 @@ def search_sql(where):
         # instead of letting FTS5 stream rows in rank order. Measured on a
         # 151k-message index, a 66k-match query: 85 ms -> 38 ms.
         "bm25(messages) AS score "
-        "FROM messages WHERE " + " AND ".join(where) + " ORDER BY rank LIMIT ?"
+        "FROM messages WHERE " + " AND ".join(where) + " ORDER BY " + order_by + " LIMIT ?"
     )
 
 
@@ -142,7 +142,15 @@ def _knowledge_first(index, where, params, kinds, limit):
         return [dict(r) for r in index.db.execute(search_sql(where), params + [limit]).fetchall()]
     cards = []
     if not kinds or kb_mod.KIND in kinds:
-        for r in index.db.execute(search_sql(where + ["kind = ?"]), params + [kb_mod.KIND, limit]):
+        # Each card file has one message at file_ranges.lo. Check membership before
+        # reading unindexed columns, and score only the remaining hits. Unary +
+        # keeps SQLite from running a separate FTS MATCH for every card rowid.
+        card_rowids = (
+            "+messages.rowid IN (SELECT r.lo FROM file_ranges r JOIN files f USING (path)"
+            " WHERE f.source = 'kb')"
+        )
+        sql = search_sql([card_rowids] + where + ["kind = ?"], order_by="score")
+        for r in index.db.execute(sql, params + [kb_mod.KIND, limit]):
             r = dict(r)
             try:
                 card = kb_mod.load_card(r["path"])

@@ -112,6 +112,16 @@ class IndexedCards(unittest.TestCase):
         hits = search(self.idx, "backoff", kinds=kb.default_kinds(DEFAULT_KINDS), limit=1)
         self.assertEqual([h["kind"] for h in hits], ["knowledge"])
 
+    def test_multiple_cards_are_ranked_before_limiting(self):
+        card = CARD.replace("Clamp after adding jitter:", "Backoff backoff backoff:")
+        write(os.path.join(self.dir, "retry-backoff.md"), card)
+        self.idx.sync()
+        kinds = kb.default_kinds(DEFAULT_KINDS)
+        hits = search(self.idx, "backoff", kinds=kinds, limit=2)
+        self.assertEqual([h["card"]["id"] for h in hits], ["retry-backoff", "backoff-jitter-cap"])
+        self.assertLess(hits[0]["rank"], hits[1]["rank"])
+        self.assertEqual(search(self.idx, "backoff", kinds=kinds, limit=1), hits[:1])
+
     def test_first_after_the_device_merge(self):
         hits, _ = fan_out_search(self.idx, "backoff", kinds=kb.default_kinds(DEFAULT_KINDS),
                                  hosts=["local"], sync_local=False)
