@@ -95,6 +95,11 @@ def search_sql(where, order_by="rank"):
     )
 
 
+def _cwd_like_pattern(cwd):
+    """Build a LIKE pattern for cwd substring matching with ESCAPE '\\'."""
+    return "%" + cwd.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
 def search(
     index,
     query,
@@ -117,8 +122,8 @@ def search(
         where.append("kind IN (%s)" % ",".join("?" * len(kinds)))
         params.extend(kinds)
     if cwd:
-        where.append("cwd LIKE ?")
-        params.append("%" + cwd.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        where.append("cwd LIKE ? ESCAPE '\\'")
+        params.append(_cwd_like_pattern(cwd))
     if since:
         where.append("ts >= ?")
         params.append(since)
@@ -299,8 +304,8 @@ def recent(index, sources=None, cwd=None, since=None, limit=25):
         where.append("f.source IN (%s)" % ",".join("?" * len(sources)))
         params.extend(sources)
     if cwd:
-        where.append("f.cwd LIKE ?")
-        params.append("%" + cwd.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        where.append("f.cwd LIKE ? ESCAPE '\\'")
+        params.append(_cwd_like_pattern(cwd))
     if since:
         where.append("f.started_ts >= ?")
         params.append(since)
