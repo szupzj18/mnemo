@@ -1,14 +1,18 @@
 import contextlib
 import glob
 import io
+import json
 import os
+import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from helpers import DemoHome
 
+from mnemo import kb as kb_mod
 from mnemo.index import Index
-from mnemo.search import build_match, search, search_sql
+from mnemo.search import DEFAULT_KINDS, build_match, recent, search, search_sql
 
 
 def quiet_demo():
@@ -118,6 +122,86 @@ class SearchTest(unittest.TestCase):
 
     def test_limit(self):
         self.assertEqual(len(search(self.idx, "backoff", limit=3)), 3)
+
+
+class CwdFilterEscapeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db_path = os.path.join(tmp.name, "index.db")
+        self.home = os.path.join(tmp.name, "home")
+        self.kb_dir = os.path.join(tmp.name, "kb")
+        sessions = [
+            ("sess-under", "/work/my_project_repo", "needle underscore match"),
+            ("sess-wild-under", "/work/myXprojectXrepo", "needle wildcard underscore decoy"),
+            ("sess-pct", "/work/dir_100%_done", "needle percent match"),
+            ("sess-wild-pct", "/work/dir_1000_done", "needle wildcard percent decoy"),
+            ("sess-slash", r"C:\work\my_project", "needle backslash match"),
+        ]
+        for sid, cwd, body in sessions:
+            proj = os.path.join(self.home, ".claude", "projects", sid)
+            os.makedirs(proj, exist_ok=True)
+            with open(os.path.join(proj, sid + ".jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "type": "user", "sessionId": sid, "cwd": cwd,
+                    "timestamp": "2026-10-01T10:00:00Z",
+                    "message": {"role": "user", "content": body},
+                }) + "\n")
+        os.makedirs(self.kb_dir, exist_ok=True)
+        for card_name, card_scope, card_title in [
+            ("under-card.md", "cwd:/work/my_project_repo", "Escape wildcard in SQL LIKE"),
+            ("decoy-card.md", "cwd:/work/myXprojectXrepo", "Decoy wildcard card"),
+        ]:
+            with open(os.path.join(self.kb_dir, card_name), "w", encoding="utf-8") as f:
+                f.write(
+                    "---\n"
+                    "type: gotcha\n"
+                    "scope:\n"
+                    "- %s\n"
+                    "sources:\n"
+                    "- claude@demo:/work/s.jsonl#1\n"
+                    "created: 2026-10-01\n"
+                    "verified: 2026-10-01\n"
+                    "---\n"
+                    "# %s\n\n"
+                    "Use needle keyword here.\n" % (card_scope, card_title)
+                )
+        env_patch = patch.dict(os.environ, {
+            "HOME": self.home,
+            "MNEMO_KB": "on",
+            "MNEMO_KB_DIR": self.kb_dir,
+            "MNEMO_ARCHIVE": "off",
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        self.idx = Index(self.db_path)
+        self.addCleanup(self.idx.close)
+        self.idx.sync(home=self.home)
+
+    def test_search_and_recent_escape_cwd_wildcards_literally(self):
+        for needle_cwd, expected_sids in [
+            ("my_project_repo", {"sess-under"}),
+            ("MY_PROJECT_REPO", {"sess-under"}),
+            ("100%", {"sess-pct"}),
+            (r"C:\work\my_project", {"sess-slash"}),
+        ]:
+            hits = search(self.idx, "needle", cwd=needle_cwd, kinds=DEFAULT_KINDS)
+            self.assertEqual({h["session_id"] for h in hits}, expected_sids, needle_cwd)
+            rec = recent(self.idx, cwd=needle_cwd)
+            self.assertEqual({r["session_id"] for r in rec}, expected_sids, needle_cwd)
+
+    def test_search_with_kb_cards_filters_cwd_with_underscores(self):
+        hits = search(
+            self.idx,
+            "needle",
+            cwd="my_project_repo",
+            kinds=kb_mod.default_kinds(DEFAULT_KINDS),
+        )
+        self.assertEqual(len(hits), 2)
+        self.assertEqual(hits[0]["kind"], "knowledge")
+        self.assertEqual(hits[0]["card"]["id"], "under-card")
+        self.assertEqual(hits[0]["cwd"], "/work/my_project_repo")
+        self.assertEqual(hits[1]["session_id"], "sess-under")
 
 
 if __name__ == "__main__":
