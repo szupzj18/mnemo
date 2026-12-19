@@ -243,6 +243,14 @@ def ping(remote):
     remote_exec(remote, ["--version"], timeout=CONNECT_TIMEOUT + 4)
 
 
+def check_reachable(remote):
+    """SSH connects and python3 is new enough; unlike ping, needs no mnemo on the device yet."""
+    remote_python(remote, "import sys\n"
+                          "if sys.version_info < (3, 7):\n"
+                          "    sys.exit('python3 is %d.%d; mnemo needs 3.7+' % sys.version_info[:2])\n",
+                  timeout=CONNECT_TIMEOUT + 4)
+
+
 # Remotes only run the Python package; never ship the web toolchain or caches.
 RSYNC_EXCLUDES = (
     ".git", "__pycache__", "*.pyc", "index.db", ".claude",
