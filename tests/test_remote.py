@@ -1,11 +1,15 @@
 import concurrent.futures
+import argparse
 import contextlib
 import io
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 from helpers import DemoHome
 
-from mnemo import remote
+from mnemo import cli, remote
 
 
 class RemoteTest(unittest.TestCase):
@@ -49,6 +53,31 @@ class RemoteTest(unittest.TestCase):
                 learned = {r["name"]: r.get("node_id") for r in remote.load_remotes()}
                 self.assertEqual(learned, {n: "id-" + n for n in names})
                 remote.save_remotes([{"name": n, "host": n} for n in names])
+        finally:
+            demo.deactivate()
+            demo.cleanup()
+
+
+    def test_reachability_check_needs_no_mnemo_on_the_device(self):
+        # A fresh device has no ~/mnemo yet; the check before install must still pass.
+        home = tempfile.mkdtemp(prefix="mnemo-fresh-")
+        remote.check_reachable({"name": "fresh", "home": home, "transport": "local"})
+        self.assertFalse(os.path.exists(os.path.join(home, "mnemo")))
+
+    def test_remote_add_checks_reachability_not_mnemo_before_install(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            demo = DemoHome()
+        demo.activate()
+        calls = []
+        try:
+            with mock.patch.object(remote, "check_reachable", lambda r: calls.append("check")), \
+                    mock.patch.object(remote, "ping", lambda r: calls.append("ping")), \
+                    mock.patch.object(remote, "install", lambda r, logger=None: calls.append("install")), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = cli.cmd_remote_add(argparse.Namespace(name="fresh", ssh_host=None, bin=None))
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, ["check", "install"])
+            self.assertEqual([r["name"] for r in remote.load_remotes()], ["fresh"])
         finally:
             demo.deactivate()
             demo.cleanup()

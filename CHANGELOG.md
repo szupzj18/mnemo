@@ -18,6 +18,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 - `mnemo search --cwd` and `mnemo recent --cwd` now pass `ESCAPE '\'` in SQLite `LIKE` queries so `--cwd` filters containing `_`, `%`, or `\` match literally rather than returning false empties or wildcard hits.
 - KB-enabled searches avoid loading session matches when looking for cards, reducing delays for terms common in session history.
+- `mnemo remote add` works on a device that has no mnemo yet. Its pre-install check ran the remote `~/mnemo/bin/mnemo --version`, so it always failed before installing anything; it now only checks that SSH connects and `python3` is 3.7 or newer.
 
 ## [0.7.0] - 2026-10-26
 

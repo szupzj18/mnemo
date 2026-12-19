@@ -1210,7 +1210,7 @@ def cmd_remote_add(args):
         if any(r["name"] == remote["name"] for r in remote_mod.load_remotes()):
             raise RemoteError("remote %r already registered; remove it first" % remote["name"])
         print("connecting to %s ..." % remote["host"], file=sys.stderr)
-        remote_mod.ping(remote)
+        remote_mod.check_reachable(remote)
         print("installing code and building index ...", file=sys.stderr)
         remote_mod.install(remote, logger=lambda m: print(m, file=sys.stderr))
         remote_mod.add_remote(remote["name"], remote["host"], remote["bin"])
